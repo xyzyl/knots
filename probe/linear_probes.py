@@ -92,7 +92,10 @@ def embed_all(encoder: KnotEncoder, tokens: np.ndarray, device: str) -> np.ndarr
     out = []
     for i in range(0, len(tokens), 1024):
         t = torch.from_numpy(tokens[i: i + 1024].astype(np.int64)).to(device)
-        with torch.autocast(device, dtype=torch.bfloat16):
+        if device == "cuda":
+            with torch.autocast(device, dtype=torch.bfloat16):
+                z = encoder(t)
+        else:
             z = encoder(t)
         out.append(z.float().cpu().numpy())
     return np.concatenate(out)
@@ -173,16 +176,32 @@ def main() -> None:
     ap.add_argument("--db", default="data/knots.sqlite")
     ap.add_argument("--raw-floor", action="store_true",
                     help="also fit probes on raw diagram statistics")
+    ap.add_argument("--device", default="auto", choices=("auto", "cpu", "cuda"))
+    ap.add_argument("--skip-mlp", action="store_true")
+    ap.add_argument("--train-views-cap", type=int, default=0,
+                    help="use at most N views per train knot (0 = all)")
     args = ap.parse_args()
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    if args.device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    else:
+        device = args.device
     ck = torch.load(args.ckpt, map_location=device, weights_only=False)
     encoder = KnotEncoder().to(device)
     encoder.load_state_dict(ck[args.encoder_key])
 
     stores = {s: ViewStore(args.views, args.db, s) for s in ("train", "val", "test", "ood")}
-    emb = {s: embed_all(encoder, st.tokens, device) for s, st in stores.items()}
-    raw = {s: raw_statistics(st.tokens) for s, st in stores.items()}
+    rows_sel = {}
+    for s, st in stores.items():
+        if s == "train" and args.train_views_cap > 0:
+            rows_sel[s] = np.concatenate([
+                np.arange(a, min(a + args.train_views_cap, b))
+                for a, b in zip(st.class_starts, st.class_ends)
+            ])
+        else:
+            rows_sel[s] = np.arange(len(st.tokens))
+    emb = {s: embed_all(encoder, st.tokens[rows_sel[s]], device) for s, st in stores.items()}
+    raw = {s: raw_statistics(st.tokens[rows_sel[s]]) for s, st in stores.items()}
 
     results: dict = {"ckpt": str(args.ckpt), "step": ck.get("step")}
     for target in args.targets.split(","):
@@ -190,7 +209,9 @@ def main() -> None:
         cat = target in CATEGORICAL
         ys, ms = {}, {}
         for s, st in stores.items():
-            ys[s], ms[s] = load_target_per_knot(st, target)
+            y, m = load_target_per_knot(st, target)
+            ys[s] = y[rows_sel[s]]
+            ms[s] = m[rows_sel[s]] if m is not None else None
         res_t: dict = {}
         tr_mask = ms["train"] if ms["train"] is not None else np.ones(len(ys["train"]), bool)
         for feats, tag in ([(emb, "ssl")] + ([(raw, "raw")] if args.raw_floor else [])):
@@ -202,7 +223,7 @@ def main() -> None:
                 x_ev, y_ev = feats[ev][m], ys[ev][m]
                 pred_lin = fit_linear(x_tr, y_tr, x_ev, cat)
                 res_t[f"{tag}_linear_{ev}"] = score(y_ev, pred_lin, target)
-                if tag == "ssl":
+                if tag == "ssl" and not args.skip_mlp:
                     pred_mlp = fit_mlp(x_tr, y_tr, x_ev, cat, device)
                     res_t[f"{tag}_mlp_{ev}"] = score(y_ev, pred_mlp, target)
         results[target] = res_t
