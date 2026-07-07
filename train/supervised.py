@@ -26,12 +26,15 @@ from knotclr.runlog import RunLog
 from train.dataset import ViewStore, gauge_randomize
 from train.model import KnotEncoder, param_count
 
-REGRESSION_TARGETS = {"volume"}
+REGRESSION_TARGETS = {"volume", "signature"}  # plan: signature is regression
 
 
 def load_target(store: ViewStore, target: str) -> tuple[np.ndarray, np.ndarray]:
     """Return (per-view labels, valid mask)."""
     if target == "signature":
+        y = store.label_array("signature").astype(np.float32)
+        return y, np.ones(len(y), bool)
+    if target == "signature_cls":
         y = store.label_array("signature").astype(np.int64)
         return y, np.ones(len(y), bool)
     if target == "alternating":
@@ -59,6 +62,11 @@ def main() -> None:
     ap.add_argument("--eval-every", type=int, default=2000)
     ap.add_argument("--gauge", choices=("canonical", "random"), default="canonical",
                     help="plan option (a): canonical numbering for supervised baselines")
+    ap.add_argument("--mix-minimal", type=float, default=0.0,
+                    help="initial probability of drawing a batch from minimal "
+                         "census diagrams (curriculum), linearly decayed to 0")
+    ap.add_argument("--mix-decay-steps", type=int, default=0)
+    ap.add_argument("--minimal-views", default="data/views_minimal")
     ap.add_argument("--views", default="data/views")
     ap.add_argument("--db", default="data/knots.sqlite")
     ap.add_argument("--out", default="runs")
@@ -74,6 +82,16 @@ def main() -> None:
     labels, masks = {}, {}
     for s, st in stores.items():
         labels[s], masks[s] = load_target(st, args.target)
+
+    mix_store = None
+    if args.mix_minimal > 0 and args.target not in REGRESSION_TARGETS:
+        raise SystemExit("--mix-minimal currently supports regression targets only")
+    if args.mix_minimal > 0:
+        mix_store = ViewStore(args.minimal_views, args.db, "train")
+        mix_labels, mix_mask = load_target(mix_store, args.target)
+        mix_rows = np.flatnonzero(
+            mix_mask if mix_mask is not None else np.ones(len(mix_labels), bool)
+        )
 
     if regression:
         tr = labels["train"][masks["train"]]
@@ -125,7 +143,10 @@ def main() -> None:
             true = y[rows]
             resid = pred - true
             ss = 1 - (resid ** 2).sum() / ((true - true.mean()) ** 2).sum()
-            return {"mae": float(np.abs(resid).mean()), "r2": float(ss)}
+            res = {"mae": float(np.abs(resid).mean()), "r2": float(ss)}
+            if args.target == "signature":
+                res["exact"] = float((2 * np.round(pred / 2) == true).mean())
+            return res
         pred = out.argmax(1).numpy()
         return {"acc": float((pred == y[rows]).mean())}
 
@@ -135,8 +156,17 @@ def main() -> None:
     for step in range(1, args.steps + 1):
         for g in opt.param_groups:
             g["lr"] = lr_at(step)
-        idx = rng.choice(train_rows, size=args.batch, replace=False)
-        toks = stores["train"].tokens[idx]
+        p_mix = 0.0
+        if mix_store is not None and args.mix_decay_steps > 0:
+            p_mix = args.mix_minimal * max(0.0, 1 - step / args.mix_decay_steps)
+        if mix_store is not None and rng.random() < p_mix:
+            idx = rng.choice(mix_rows, size=min(args.batch, len(mix_rows)), replace=False)
+            toks = mix_store.tokens[idx]
+            y_batch = mix_labels[idx]
+        else:
+            idx = rng.choice(train_rows, size=args.batch, replace=False)
+            toks = stores["train"].tokens[idx]
+            y_batch = y_train[idx]
         if args.gauge == "random":
             toks = gauge_randomize(toks, rng)
         t = torch.from_numpy(toks.astype(np.int64)).to(device)
@@ -144,11 +174,11 @@ def main() -> None:
             z = head(encoder(t))
             if regression:
                 target = torch.from_numpy(
-                    ((y_train[idx].astype(np.float32) - mu) / sd)
+                    ((y_batch.astype(np.float32) - mu) / sd)
                 ).to(device)
                 loss = nn.functional.mse_loss(z.squeeze(1).float(), target)
             else:
-                target = torch.from_numpy(y_train[idx]).to(device)
+                target = torch.from_numpy(y_batch).to(device)
                 loss = nn.functional.cross_entropy(z.float(), target)
         opt.zero_grad(set_to_none=True)
         loss.backward()
