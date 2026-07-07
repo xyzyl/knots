@@ -10,7 +10,7 @@ __pycache__/
 # data & run artifacts
 data/*.sqlite
 data/*.db
-data/views/
+data/views*/
 runs/
 runs.sqlite
 *.ckpt
