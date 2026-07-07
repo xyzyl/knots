@@ -12,5 +12,6 @@ data/*.sqlite
 data/*.db
 data/views/
 runs/
+runs.sqlite
 *.ckpt
 wandb/
