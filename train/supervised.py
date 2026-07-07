@@ -57,6 +57,8 @@ def main() -> None:
     ap.add_argument("--warmup", type=int, default=1000)
     ap.add_argument("--weight-decay", type=float, default=0.05)
     ap.add_argument("--eval-every", type=int, default=2000)
+    ap.add_argument("--gauge", choices=("canonical", "random"), default="canonical",
+                    help="plan option (a): canonical numbering for supervised baselines")
     ap.add_argument("--views", default="data/views")
     ap.add_argument("--db", default="data/knots.sqlite")
     ap.add_argument("--out", default="runs")
@@ -134,7 +136,9 @@ def main() -> None:
         for g in opt.param_groups:
             g["lr"] = lr_at(step)
         idx = rng.choice(train_rows, size=args.batch, replace=False)
-        toks = gauge_randomize(stores["train"].tokens[idx], rng)
+        toks = stores["train"].tokens[idx]
+        if args.gauge == "random":
+            toks = gauge_randomize(toks, rng)
         t = torch.from_numpy(toks.astype(np.int64)).to(device)
         with torch.autocast(device, dtype=torch.bfloat16):
             z = head(encoder(t))
