@@ -67,6 +67,7 @@ def main() -> None:
                          "census diagrams (curriculum), linearly decayed to 0")
     ap.add_argument("--mix-decay-steps", type=int, default=0)
     ap.add_argument("--minimal-views", default="data/views_minimal")
+    ap.add_argument("--dropout", type=float, default=0.0)
     ap.add_argument("--views", default="data/views")
     ap.add_argument("--db", default="data/knots.sqlite")
     ap.add_argument("--out", default="runs")
@@ -106,7 +107,7 @@ def main() -> None:
         n_out = len(classes)
         mu = sd = None
 
-    encoder = KnotEncoder().to(device)
+    encoder = KnotEncoder(dropout=args.dropout).to(device)
     head = nn.Linear(encoder.d_model, n_out).to(device)
     params = list(encoder.parameters()) + list(head.parameters())
     opt = torch.optim.AdamW(params, lr=args.lr, weight_decay=args.weight_decay)
