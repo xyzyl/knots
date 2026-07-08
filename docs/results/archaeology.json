@@ -1,0 +1,38 @@
+{
+ "ckpt": "runs\\contrastive\\base\\last.pt",
+ "n_knots": 1183,
+ "cca_spectrum": [
+  0.9696576413445567,
+  0.8821254187724983,
+  0.8187518862681646,
+  0.7848756381190383,
+  0.6197406424500614
+ ],
+ "residual_r2": {
+  "signature": {
+   "full": 0.8967510774088033,
+   "after_sig_writhe_removal": -0.7086150021736102
+  },
+  "log_det": {
+   "full": 0.017512942352061023,
+   "after_sig_writhe_removal": 0.006250455171429414
+  },
+  "volume": {
+   "full": 0.014969946459336136,
+   "after_sig_writhe_removal": 0.16657996849077605
+  },
+  "alternating": {
+   "full": -0.05694722593772794,
+   "after_sig_writhe_removal": -0.1574958818450134
+  },
+  "crossing_number": {
+   "full": 0.2877534722756644,
+   "after_sig_writhe_removal": 0.15019888793021863
+  },
+  "unknotting_number": {
+   "full": 0.39916934665812,
+   "after_sig_writhe_removal": 0.4229172752333964
+  }
+ },
+ "residual_variance_fraction": 0.9394022114426943
+}
