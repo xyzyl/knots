@@ -27,7 +27,7 @@ from probe.linear_probes import embed_all, raw_statistics
 from train.dataset import ViewStore
 from train.model import KnotEncoder
 
-INVARIANT_COLS = "signature, determinant, volume, alternating, crossing_number"
+INVARIANT_COLS = "signature, determinant, volume, alternating, crossing_number, unknotting_number"
 
 
 def per_knot_embeddings(store: ViewStore, encoder, device):
@@ -43,12 +43,19 @@ def per_knot_embeddings(store: ViewStore, encoder, device):
         raw_out[cls] = raw[s:e].mean(0)
     labels = store.labels(INVARIANT_COLS)
     uniq = sorted(store.knot_index, key=store.knot_index.get)
+    def _f(x):
+        try:
+            return float(x)
+        except (TypeError, ValueError):
+            return np.nan
+
     inv = np.array(
         [[labels[k][0],
           np.log(float(labels[k][1])),
           labels[k][2] if labels[k][2] is not None else np.nan,
           labels[k][3],
-          labels[k][4]] for k in uniq],
+          labels[k][4],
+          _f(labels[k][5])] for k in uniq],
         np.float64,
     )
     return out, raw_out, inv
@@ -76,7 +83,8 @@ def main() -> None:
         embs.append(e); raws.append(r); invs.append(i)
     emb = np.concatenate(embs)
     inv = np.concatenate(invs)
-    names = ["signature", "log_det", "volume", "alternating", "crossing_number"]
+    names = ["signature", "log_det", "volume", "alternating", "crossing_number",
+             "unknotting_number"]
     results: dict = {"ckpt": args.ckpt, "n_knots": len(emb)}
 
     # ---- UMAP
