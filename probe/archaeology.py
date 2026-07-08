@@ -106,29 +106,35 @@ def main() -> None:
     y = inv[m] - inv[m].mean(0)
     cca = CCA(n_components=min(5, y.shape[1]), max_iter=2000).fit(x, y)
     xs, ys = cca.transform(x, y)
-    ccs = [float(np.corrcoef(xs[:, i], ys[:, i])[0, 1]) for i in range(xs.shape[1])]
-    results["cca_correlations"] = dict(zip(names, ccs))
+    results["cca_spectrum"] = [
+        float(np.corrcoef(xs[:, i], ys[:, i])[0, 1]) for i in range(xs.shape[1])
+    ]
 
-    # ---- residual probes: remove linear signature + writhe directions
+    # ---- residual probes: partial signature + writhe OUT of the embeddings
+    # (regress every embedding dimension on [signature, writhe]; what remains
+    # is embedding variance not linearly explained by those two signals)
     from sklearn.linear_model import Ridge
 
     raw = np.concatenate(raws)
     writhe = raw[:, 1]
-    basis = []
-    for target in (inv[:, 0], writhe):
-        w = Ridge(alpha=1.0).fit(emb, target).coef_
-        basis.append(w / np.linalg.norm(w))
-    b = np.linalg.qr(np.stack(basis, 1))[0]
-    emb_res = emb - (emb @ b) @ b.T
+    z = np.column_stack([inv[:, 0], writhe, np.ones(len(emb))])
+    coef, *_ = np.linalg.lstsq(z, emb, rcond=None)
+    emb_res = emb - z @ coef
+
+    rng = np.random.default_rng(0)
 
     def probe_r2(x, yv):
         mm = np.isfinite(yv)
-        k = int(0.8 * mm.sum())
-        idx = np.flatnonzero(mm)
-        model = Ridge(alpha=1.0).fit(x[idx[:k]], yv[idx[:k]])
-        pred = model.predict(x[idx[k:]])
-        true = yv[idx[k:]]
-        return float(1 - ((pred - true) ** 2).sum() / ((true - true.mean()) ** 2).sum())
+        idx = rng.permutation(np.flatnonzero(mm))
+        k = int(0.8 * len(idx))
+        tr, ev = idx[:k], idx[k:]
+        true = yv[ev]
+        denom = ((true - true.mean()) ** 2).sum()
+        if denom == 0:
+            return float("nan")
+        model = Ridge(alpha=1.0).fit(x[tr], yv[tr])
+        pred = model.predict(x[ev])
+        return float(1 - ((pred - true) ** 2).sum() / denom)
 
     results["residual_r2"] = {}
     for j, name in enumerate(names):
@@ -136,6 +142,10 @@ def main() -> None:
             "full": probe_r2(emb, inv[:, j]),
             "after_sig_writhe_removal": probe_r2(emb_res, inv[:, j]),
         }
+    # residual variance fraction: how much embedding variance survives
+    results["residual_variance_fraction"] = float(
+        (emb_res ** 2).sum() / ((emb - emb.mean(0)) ** 2).sum()
+    )
 
     (out_dir / "archaeology.json").write_text(json.dumps(results, indent=1))
     print(json.dumps(results, indent=1))
